@@ -6,8 +6,8 @@ require (
 	github.com/alicebob/miniredis/v2 v2.40.0
 	github.com/duynhlab/pkg/authmw v0.39.0
 	github.com/duynhlab/pkg/dbx v0.40.1
-	github.com/duynhlab/pkg/grpcx v0.38.0
-	github.com/duynhlab/pkg/httpmw v0.4.0
+	github.com/duynhlab/pkg/grpcx v0.39.0
+	github.com/duynhlab/pkg/httpmw v0.5.0
 	github.com/duynhlab/pkg/httpx v0.38.0
 	github.com/duynhlab/pkg/logger/slogx v0.4.0
 	github.com/duynhlab/pkg/migratex v0.39.0
