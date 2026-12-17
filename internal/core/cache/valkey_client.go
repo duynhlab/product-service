@@ -124,8 +124,8 @@ func (c *ValkeyCacheClient) DeleteByPattern(ctx context.Context, pattern string)
 
 	iter := c.client.Scan(ctx, 0, pattern, scanCount).Iterator()
 	batch := make([]string, 0, scanCount)
-	for iter.Next(ctx) {
-		batch = append(batch, iter.Val())
+	for key := range iter.Vals(ctx) {
+		batch = append(batch, key)
 		if len(batch) >= scanCount {
 			if err := c.client.Unlink(ctx, batch...).Err(); err != nil {
 				return err
