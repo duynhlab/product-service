@@ -4,8 +4,10 @@ package cache
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
+	redisotelnative "github.com/redis/go-redis/extra/redisotel-native/v9"
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
@@ -18,6 +20,9 @@ type ValkeyCacheClient struct {
 
 // NewValkeyCacheClient creates a new Valkey cache client
 func NewValkeyCacheClient(addr string, password string, db int) (*ValkeyCacheClient, error) {
+	// Before the client exists, so the recorder sees its pool from the first
+	// connection (the Ping below dials it).
+	initNativeMetrics()
 	client := redis.NewClient(&redis.Options{
 		Addr:     addr,
 		Password: password,
@@ -39,15 +44,15 @@ func NewValkeyCacheClient(addr string, password string, db int) (*ValkeyCacheCli
 	}, nil
 }
 
-// instrumentClient adds redisotel tracing + metrics so every cache command emits
-// a child span (joining the caller's trace) plus go-redis client metrics.
-// Best-effort: a telemetry-instrumentation failure is reported via the OTel
-// error handler and never disables the cache.
+// instrumentClient adds a child span per cache command (joining the caller's
+// trace); the metrics come from initNativeMetrics. Best-effort: a
+// telemetry-instrumentation failure is reported via the OTel error handler and
+// never disables the cache.
 //
-// redisotel is built on semantic conventions v1.24, so two of its options stay
-// off: the caller attributes (code.filepath/function/lineno) and db.statement
-// are deprecated keys the platform registry rejects, and the statement carries
-// the cache key besides.
+// Tracing stays on the redisotel hooks, which are built on semantic
+// conventions v1.24, so two of its options stay off: the caller attributes
+// (code.filepath/function/lineno) and db.statement are deprecated keys the
+// platform registry rejects, and the statement carries the cache key besides.
 func instrumentClient(rdb redis.UniversalClient) {
 	if err := redisotel.InstrumentTracing(rdb,
 		redisotel.WithCallerEnabled(false),
@@ -55,9 +60,30 @@ func instrumentClient(rdb redis.UniversalClient) {
 	); err != nil {
 		otel.Handle(err)
 	}
-	if err := redisotel.InstrumentMetrics(rdb); err != nil {
-		otel.Handle(err)
-	}
+}
+
+var nativeMetricsOnce sync.Once
+
+// initNativeMetrics turns on go-redis's native metrics once per process. They
+// follow the current database conventions (db.client.operation.duration,
+// db.client.connection.count, db.client.connection.create_time), where the
+// redisotel hooks wrote the pre-rename db.client.connections.* names.
+//
+// The recorder is process-global and reads the global meter provider, so it
+// must run after obsx has set it; NewValkeyCacheClient is called after that.
+// Only the command and basic connection groups are on: the others cover
+// Pub/Sub, streams, failover and per-connection events this client never uses,
+// and a cache miss (redis.Nil) is not counted as an error.
+func initNativeMetrics() {
+	nativeMetricsOnce.Do(func() {
+		cfg := redisotelnative.NewConfig().
+			WithEnabled(true).
+			WithMetricGroups(redisotelnative.MetricGroupFlagCommand |
+				redisotelnative.MetricGroupFlagConnectionBasic)
+		if err := redisotelnative.GetObservabilityInstance().Init(cfg); err != nil {
+			otel.Handle(err)
+		}
+	})
 }
 
 // Get retrieves a value from cache by key
@@ -124,8 +150,8 @@ func (c *ValkeyCacheClient) DeleteByPattern(ctx context.Context, pattern string)
 
 	iter := c.client.Scan(ctx, 0, pattern, scanCount).Iterator()
 	batch := make([]string, 0, scanCount)
-	for iter.Next(ctx) {
-		batch = append(batch, iter.Val())
+	for key := range iter.Vals(ctx) {
+		batch = append(batch, key)
 		if len(batch) >= scanCount {
 			if err := c.client.Unlink(ctx, batch...).Err(); err != nil {
 				return err
