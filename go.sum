@@ -205,6 +205,8 @@ github.com/quic-go/quic-go v0.61.0 h1:ui88A53s8MSVYLC56en0KQ17HARk+9986Dn0SBfKNv
 github.com/quic-go/quic-go v0.61.0/go.mod h1:9So2anK4Tp22URSQq00k+Vo2PNkle96ycDPDHL4s9vs=
 github.com/redis/go-redis/extra/rediscmd/v9 v9.24.1 h1:Z3+B4/1TOnBIyp5u1w5z8PBwxTgzohNUvUOZqxdQhN8=
 github.com/redis/go-redis/extra/rediscmd/v9 v9.24.1/go.mod h1:ZPUG0GCA+cByKjvEGdWHH7WmYHcbgN/xP83Hmy043kk=
+github.com/redis/go-redis/extra/redisotel-native/v9 v9.24.1 h1:lLciCHRPNkuoNEuVumYCIQp+61DBZcR8o5Hdfq3EQu8=
+github.com/redis/go-redis/extra/redisotel-native/v9 v9.24.1/go.mod h1:RO4phwYuo8ZRXpFXieQlT31m9m7NKoB515a6heFak50=
 github.com/redis/go-redis/extra/redisotel/v9 v9.24.1 h1:A8/7LeTWMFhO9G+0YXnSUQP9Y3qY2msLn6zik5Go6u0=
 github.com/redis/go-redis/extra/redisotel/v9 v9.24.1/go.mod h1:+hDJ5nYhposNFwubkcEeTM5jT7MqfcCLRJunsm+HWA8=
 github.com/redis/go-redis/v9 v9.24.1 h1:WZ9a1QO2mkLFLYyQ1IPFvS4xBuCuZy9eXtIxppdj/Z0=

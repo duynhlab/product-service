@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,8 +28,9 @@ func TestInstrumentClient_BestEffortOnError(t *testing.T) {
 
 // TestValkeyCacheClient_HitMissMetric proves product.cache.gets records the
 // bounded hit/miss outcome. Runs against miniredis; the client is fully
-// instrumented (redisotel tracing + metrics) so this also exercises that the
-// instrumentation hooks don't break normal Get/Set.
+// instrumented (redisotel tracing + native metrics) so this also exercises
+// that the instrumentation hooks don't break normal Get/Set, and that the
+// native recorder writes the current names rather than the v1.24 ones.
 func TestValkeyCacheClient_HitMissMetric(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
@@ -50,18 +52,26 @@ func TestValkeyCacheClient_HitMissMetric(t *testing.T) {
 	if v, err := c.Get(ctx, "missing"); err != nil || v != nil { // miss
 		t.Fatalf("get miss: v=%v err=%v", v, err)
 	}
+	// A periodic reader would have collected while the pool held a
+	// connection; the native connection count exports a pool from its first
+	// non-zero reading on, so collect once before the server goes away.
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
 	mr.Close() // server gone → next Get is a connection error, not redis.Nil
 	if _, err := c.Get(ctx, "k"); err == nil {
 		t.Fatal("expected error Get after server close")
 	}
 
-	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(ctx, &rm); err != nil {
 		t.Fatalf("collect: %v", err)
 	}
 	got := map[string]int64{}
+	names := map[string]bool{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
+			names[m.Name] = true
 			if m.Name != "product.cache.gets" {
 				continue
 			}
@@ -77,5 +87,19 @@ func TestValkeyCacheClient_HitMissMetric(t *testing.T) {
 	}
 	if got["hit"] != 1 || got["miss"] != 1 || got["error"] != 1 {
 		t.Errorf("cache gets = %v, want hit=1 miss=1 error=1", got)
+	}
+	for _, want := range []string{
+		"db.client.operation.duration",
+		"db.client.connection.count",
+		"db.client.connection.create_time",
+	} {
+		if !names[want] {
+			t.Errorf("native metric %s not recorded; got %v", want, names)
+		}
+	}
+	for name := range names {
+		if strings.HasPrefix(name, "db.client.connections.") {
+			t.Errorf("legacy redisotel metric %s still recorded", name)
+		}
 	}
 }
