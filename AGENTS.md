@@ -1,40 +1,31 @@
 # AGENTS.md
 
-Agent-focused guide for `product-service`. Keep changes minimal, verified
-against the code, and consistent with existing patterns.
+`product-service` owns products, categories and current prices. It is the
+platform's price authority at checkout time. Stock and availability belong to
+`inventory-service`, and reviews belong to `review-service`. Both appear on
+the product detail page as optional read-only enrichments. Product's own
+stock surface was removed, schema included. This file holds what is true of
+this repository; the shared Go rules live in the
+[duynhlab plugin](https://github.com/duynhlab/skills) (`go-*` skills).
 
-## Authority and scope
+## Contract
 
-This repository implements the service. It does **not** define the contract.
-
-- **Canonical contract:** [`homelab/docs/api/product.md`](https://github.com/duynhlab/homelab/blob/main/docs/api/product.md)
-- **Shared API rules:** [`homelab/docs/api/api.md`](https://github.com/duynhlab/homelab/blob/main/docs/api/api.md)
-
-Implement against those files. When this repository and the contract disagree,
-**stop and classify the mismatch** using
-[Resolving a mismatch](https://github.com/duynhlab/homelab/blob/main/docs/api/README.md#resolving-a-mismatch)
-before changing either side. One class — an implementation that violates the
-intended contract — **blocks the release tag**.
-
-No route, RPC, payload or error inventory belongs in this file. Manifests,
-gateway routing, NetworkPolicy, database topology and platform observability
-belong to [duynhlab/homelab](https://github.com/duynhlab/homelab).
-
-## Contribution workflow
-
-- Never commit or push to `main`. Branch first, then open a PR.
-- Branch names use conventional prefixes: `feat/`, `fix/`, `docs/`, `chore/`,
-  `refactor/`, `test/`.
-- Commit subjects: imperative mood, capitalised, ≤ 50 characters, no trailing
-  period. Add a body wrapped at 72 characters when the change is non-trivial.
-- Do not add attribution trailers (`Signed-off-by`, `Co-authored-by`,
-  `Generated-by`, etc.), GitHub issue references, or `@`-mentions in commit
-  messages. Put issue links in the PR description.
-- One logical change per PR. PRs are squash-merged and CI must be green.
+- **Canonical contract:** [`homelab/docs/api/product.md`](https://github.com/duynhlab/homelab/blob/main/docs/api/product.md);
+  shared rules in [`api.md`](https://github.com/duynhlab/homelab/blob/main/docs/api/api.md).
+- This repository implements the contract and does not define it. When the two
+  disagree, classify the mismatch with
+  [Resolving a mismatch](https://github.com/duynhlab/homelab/blob/main/docs/api/README.md#resolving-a-mismatch)
+  before changing either side. An implementation that violates the intended
+  contract blocks the release tag.
+- The contract and this code change together, in one change set or a PR pair;
+  designed but undeployed behaviour is marked `Planned` in the contract.
+- No route, RPC, payload or error inventory belongs here. Manifests, gateway
+  routing, NetworkPolicy and database topology live in
+  [homelab](https://github.com/duynhlab/homelab).
 
 ## Build, test, lint
 
-These are the commands CI runs, so a green local run means a green pipeline.
+CI runs these; a green local run means a green pipeline.
 
 ```bash
 go build ./...
@@ -44,35 +35,29 @@ go test -tags=integration ./internal/core/repository/...   # needs Docker (testc
 golangci-lint run
 ```
 
-Sonar new-code coverage must be ≥80%; `**/cmd/**`, `**/db/migrations/**` and
-`**/core/repository/**` are excluded, everything else counts.
+Sonar new-code coverage must be ≥80%. The shared Sonar workflow excludes
+`**/cmd/**`, `**/internal/core/database.go`, `**/db/migrations/**` and mocks;
+repository code counts through the merged integration coverage, so a new
+repository method needs an integration test.
 
-Local development against an unreleased `pkg`: `pkg` is one module per package,
-so its root has no `go.mod` and a single `replace github.com/duynhlab/pkg` can no
-longer resolve. Use one commented `replace` line per module — the trailer in
-`go.mod` shows the shape, and
-[`docs/api/pkg.md`](https://github.com/duynhlab/homelab/blob/main/docs/api/pkg.md)
-explains why.
+To build against an unreleased `pkg`, add one commented `replace` line per
+`pkg` module, as the trailer in `go.mod` shows.
 
-## Architecture boundaries
+## Architecture
 
-**3-layer, dependencies flow one way only: transport → logic → core.**
+Three layers, dependencies one way: transport (`internal/web/v1/` for the
+public HTTP catalog, one internal create and the review and inventory gRPC
+clients, `internal/grpc/v1/` for the price RPC that checkout depends on) →
+logic (`internal/logic/v1/` for business rules and detail-page assembly) →
+core (`internal/core/` for the domain model, Postgres repository and Valkey
+cache-aside reads).
 
-This service is **both** a gRPC server and a gRPC client, and confusing the two
-has already caused a wrong claim in this file's history:
+This service is both a gRPC server and a gRPC client. The server is built by
+`github.com/duynhlab/pkg/grpcx`. Client transport stays in the web layer;
+logic sees only narrow interfaces, so the detail aggregation can be tested
+without a network.
 
-- **Server** — `internal/grpc/v1/` exposes the price RPC that checkout depends on.
-- **Clients** — `internal/web/v1/` holds the review and inventory clients. gRPC
-  transport stays in the web layer; logic sees only narrow interfaces, so the
-  detail aggregation can be tested without a network.
-- **Logic** — `internal/logic/v1/` holds the rules and the detail assembly.
-- **Core** — `internal/core/` owns the domain model, the repository, and the
-  cache.
-
-Observability is wired once through `github.com/duynhlab/pkg/obsx`; the pool comes
-from `github.com/duynhlab/pkg/dbx`; the gRPC server is built by
-`github.com/duynhlab/pkg/grpcx`; responses use the shared
-`github.com/duynhlab/pkg/httpx` envelope.
+The migration init container reuses the app image with `args: ["migrate"]`.
 
 ## Invariants
 
@@ -150,24 +135,31 @@ Rules an implementer can violate at the keyboard.
 
 ## Gotchas
 
-- Kyverno admission rejects a workload image tagged `:latest` or unpinned. The
-  published image is `ghcr.io/duynhlab/product-service/product-service:<tag>` —
-  the repository path repeats, and the tag carries no `v` prefix. There is no
-  separate migration image; the init container reuses the app image with
-  `args: ["migrate"]`.
-- Metrics leave over OTLP. There is no `/metrics` endpoint and nothing scrapes
-  this service.
 - A dead `insufficient stock` sentinel error is still mapped in the HTTP handler
   and can no longer be returned. It is harmless, but do not treat it as evidence
   that this service still knows about stock.
 
-## API change synchronization
+## Contribution workflow
 
-An API change is not done when the code compiles.
-
-- The contract in homelab and this repository move **together** — same change,
-  and either the same PR pair or an immediate follow-up.
-- Behaviour that is designed but not deployed is marked **`Planned`** in the
-  contract; it is never described as current.
-- A material mismatch between the contract and this implementation **blocks the
-  release tag** until it is reconciled or explicitly accepted.
+- **Integrate on `dev`.** Branch from `dev`, open the PR into `dev`, and
+  squash-merge it once CI is green. `main` only takes release promotions
+  ([branching and release](https://github.com/duynhlab/homelab/blob/main/docs/platform/ci-cd/branching-and-release.md)).
+  Never push to `dev` or `main` directly.
+- **One logical change per PR.** Branch names are `<type>/<short-desc>`
+  with a prefix CI accepts: `feat/`, `fix/`, `docs/`, `chore/`, `refactor/`,
+  `perf/`, `test/`, `ci/`, `build/`.
+- **Commits follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)**
+  with the `@commitlint/config-conventional` types: `build`, `chore`, `ci`,
+  `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, `test`.
+  The header is `type(scope): description`: an optional scope, a lower-case
+  imperative description, no trailing period, at most 72 characters. Mark a
+  breaking change with `!` after the type or scope. The body explains what
+  and why, wrapped at 72 characters.
+- **Author every commit** as
+  `duynhne <108656040+duynhne@users.noreply.github.com>` (pass `--author`;
+  agent machines default to the bot) and end the message with exactly one
+  trailer, `Co-Authored-By: duynhbot <bot@duynh.me>`. No other attribution
+  trailer, issue reference or `@`-mention goes in a commit; put issue links
+  in the PR description.
+- Agents with the [duynhlab plugin](https://github.com/duynhlab/skills)
+  follow its `git-pr` skill and Ship runbook for the rest.
