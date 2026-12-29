@@ -53,6 +53,7 @@ type catalogAdmin interface {
 type catalogCache interface {
 	InvalidateProduct(ctx context.Context, id string) error
 	InvalidateProductList(ctx context.Context) error
+	InvalidateAllProducts(ctx context.Context) error
 }
 
 // ProtectedHandler serves the operator's catalog screens.
@@ -324,7 +325,7 @@ func (h *ProtectedHandler) UpdateCategory(c *gin.Context) {
 		respondDomainError(c, err)
 		return
 	}
-	// A rename changes the category name the public product payload carries.
+	// Every cached product of the category carries the old name, detail and lists.
 	h.invalidateAll(c)
 	c.JSON(http.StatusOK, cat)
 }
@@ -352,6 +353,5 @@ func (h *ProtectedHandler) invalidateAll(c *gin.Context) {
 	if h.cache == nil {
 		return
 	}
-	ctx := c.Request.Context()
-	_ = h.cache.InvalidateProductList(ctx)
+	_ = h.cache.InvalidateAllProducts(c.Request.Context())
 }

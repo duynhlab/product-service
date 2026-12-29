@@ -100,10 +100,11 @@ func (f *fakeCatalog) ListAudit(_ context.Context, _ string, _, _ int) ([]reposi
 }
 
 // countingCache proves a committed write invalidated what it had to.
-type countingCache struct{ product, list int }
+type countingCache struct{ product, list, all int }
 
 func (c *countingCache) InvalidateProduct(_ context.Context, _ string) error { c.product++; return nil }
 func (c *countingCache) InvalidateProductList(_ context.Context) error       { c.list++; return nil }
+func (c *countingCache) InvalidateAllProducts(_ context.Context) error       { c.all++; return nil }
 
 const staffSub = "d0e00000-0000-4000-8000-000000000001"
 
@@ -387,6 +388,30 @@ func TestProtectedCategories(t *testing.T) {
 	f.err = domain.ErrConflict
 	if w := do(r, http.MethodPost, "/product/v1/protected/categories", map[string]any{"name": "Audio"}); w.Code != http.StatusConflict {
 		t.Fatalf("duplicate: want 409, got %d", w.Code)
+	}
+}
+
+// A cached product detail carries its category name, so a rename has to clear the
+// details as well as the lists. A rename that failed must clear nothing.
+func TestProtectedUpdateCategoryClearsCachedProducts(t *testing.T) {
+	f := &fakeCatalog{}
+	cache := &countingCache{}
+	r := engine(t, f, cache, backofficeRole)
+	const path = "/product/v1/protected/categories/3"
+
+	if w := do(r, http.MethodPut, path, map[string]any{"name": "Audio Gear"}); w.Code != http.StatusOK {
+		t.Fatalf("update: want 200, got %d", w.Code)
+	}
+	if cache.all != 1 {
+		t.Fatalf("rename did not clear the cached products: %+v", cache)
+	}
+
+	f.err = domain.ErrConflict
+	if w := do(r, http.MethodPut, path, map[string]any{"name": "Taken"}); w.Code != http.StatusConflict {
+		t.Fatalf("duplicate: want 409, got %d", w.Code)
+	}
+	if cache.all != 1 {
+		t.Fatalf("a failed rename cleared the cache: %+v", cache)
 	}
 }
 

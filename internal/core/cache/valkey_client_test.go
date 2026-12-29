@@ -134,3 +134,26 @@ func TestValkeyCacheClient_DeleteByPattern(t *testing.T) {
 		t.Errorf("DeleteByPattern(no matches): %v", err)
 	}
 }
+
+func TestInvalidateAllProductsKeepsOtherKeys(t *testing.T) {
+	c, mr := newTestClient(t)
+	ctx := context.Background()
+	for _, k := range []string{"product:1", "product:2", "product:list:abc", "lock:product:1", "other"} {
+		if err := c.Set(ctx, k, []byte("v"), time.Minute); err != nil {
+			t.Fatalf("Set(%s): %v", k, err)
+		}
+	}
+
+	if err := NewProductCache(c, time.Minute, time.Minute).InvalidateAllProducts(ctx); err != nil {
+		t.Fatalf("InvalidateAllProducts: %v", err)
+	}
+
+	for k, want := range map[string]bool{
+		"product:1": false, "product:2": false, "product:list:abc": false,
+		"lock:product:1": true, "other": true,
+	} {
+		if got := mr.Exists(k); got != want {
+			t.Errorf("Exists(%s) = %v, want %v", k, got, want)
+		}
+	}
+}
