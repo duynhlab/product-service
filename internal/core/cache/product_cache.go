@@ -232,6 +232,12 @@ func (c *ProductCache) InvalidateProductList(ctx context.Context) error {
 	return c.client.DeleteByPattern(ctx, "product:list:*")
 }
 
+// InvalidateAllProducts deletes every cached product detail and list. The
+// "product:*" pattern leaves the "lock:product:*" stampede locks alone.
+func (c *ProductCache) InvalidateAllProducts(ctx context.Context) error {
+	return c.client.DeleteByPattern(ctx, "product:*")
+}
+
 // InvalidateProduct drops one product's cached detail (RFC-0023 slice B).
 // Deleting rather than re-writing is deliberate: an ARCHIVED product must
 // disappear from the public read entirely, and a write-through would keep
